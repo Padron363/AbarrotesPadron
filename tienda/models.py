@@ -1,3 +1,4 @@
+
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import models
@@ -81,25 +82,13 @@ class Producto(models.Model):
     def __str__(self):
         return self.nombre
 
-    # ==========================================
-    # DISPONIBILIDAD
-    # ==========================================
-
     @property
     def disponible(self):
         return self.stock > 0
 
-    # ==========================================
-    # COMPROBAR PROMOCIÓN
-    # ==========================================
-
     @property
     def tiene_descuento(self):
         return self.en_promocion and 0 < self.descuento <= 100
-
-    # ==========================================
-    # CALCULAR PRECIO FINAL
-    # ==========================================
 
     @property
     def precio_final(self):
@@ -118,10 +107,6 @@ class Producto(models.Model):
             )
 
         return self.precio
-
-    # ==========================================
-    # CALCULAR AHORRO
-    # ==========================================
 
     @property
     def ahorro(self):
@@ -154,3 +139,129 @@ class Resena(models.Model):
 
     def __str__(self):
         return f"{self.usuario.username} - {self.calificacion} estrellas"
+
+
+# ==========================================
+# MODELO DE PEDIDOS
+# ==========================================
+
+class Pedido(models.Model):
+
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='pedidos'
+    )
+
+    nombre_cliente = models.CharField(
+        max_length=150
+    )
+
+    fecha = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    subtotal = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(0)]
+    )
+
+    descuento = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(0)]
+    )
+
+    total = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(0)]
+    )
+
+    class Meta:
+
+        ordering = ['-fecha']
+
+        verbose_name = 'Pedido'
+
+        verbose_name_plural = 'Pedidos'
+
+    def __str__(self):
+
+        return f"Pedido #{self.id} - {self.nombre_cliente}"
+
+
+# ==========================================
+# DETALLE DE LOS PRODUCTOS DEL PEDIDO
+# ==========================================
+
+class DetallePedido(models.Model):
+
+    pedido = models.ForeignKey(
+        Pedido,
+        on_delete=models.CASCADE,
+        related_name='detalles'
+    )
+
+    producto = models.ForeignKey(
+        Producto,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='detalles_pedido'
+    )
+
+    nombre_producto = models.CharField(
+        max_length=100
+    )
+
+    cantidad = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)]
+    )
+
+    precio_original = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(0)]
+    )
+
+    precio_unitario = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(0)]
+    )
+
+    descuento = models.PositiveIntegerField(
+        default=0,
+        validators=[
+            MinValueValidator(0),
+            MaxValueValidator(100)
+        ]
+    )
+
+    subtotal = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        validators=[MinValueValidator(0)]
+    )
+
+    class Meta:
+
+        verbose_name = 'Detalle de pedido'
+
+        verbose_name_plural = 'Detalles de pedidos'
+
+    def __str__(self):
+
+        return f"{self.nombre_producto} x {self.cantidad}"
+
+    @property
+    def ahorro(self):
+
+        return (
+            self.precio_original - self.precio_unitario
+        ) * self.cantidad
