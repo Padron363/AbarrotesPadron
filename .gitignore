@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Entornos virtuales
+venv/
+.venv/
+env/
+
+# Base de datos local
+db.sqlite3
+db.sqlite3-journal
+
+# Variables privadas
+.env
+.env.*
+
+# Archivos multimedia
+media/
+
+# Archivos estaticos
+staticfiles/
+
+# Visual Studio Code
+.vscode/
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
