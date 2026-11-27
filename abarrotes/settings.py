@@ -1,5 +1,13 @@
-from pathlib import Path
+"""
+Django settings for Abarrotes Padron.
+Configuracion para desarrollo local y Render.
+"""
+
 import os
+from pathlib import Path
+
+import dj_database_url
+import cloudinary
 
 
 # ==========================================
@@ -10,20 +18,44 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ==========================================
-# CONFIGURACIÓN DE SEGURIDAD
+# CONFIGURACION DE SEGURIDAD
 # ==========================================
 
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-abarrotes-padron-desarrollo-local'
-)
+EN_RENDER = os.environ.get('RENDER') == 'true'
 
-DEBUG = True
+DEBUG = not EN_RENDER
+
+if EN_RENDER:
+    SECRET_KEY = os.environ['SECRET_KEY']
+else:
+    SECRET_KEY = os.environ.get(
+        'SECRET_KEY',
+        'django-insecure-abarrotes-padron-desarrollo-local'
+    )
+
 
 ALLOWED_HOSTS = [
     '127.0.0.1',
     'localhost',
+    'abarrotespadron.onrender.com',
 ]
+
+RENDER_EXTERNAL_HOSTNAME = os.environ.get(
+    'RENDER_EXTERNAL_HOSTNAME'
+)
+
+if RENDER_EXTERNAL_HOSTNAME:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
+
+CSRF_TRUSTED_ORIGINS = [
+    'https://abarrotespadron.onrender.com',
+]
+
+if RENDER_EXTERNAL_HOSTNAME:
+    CSRF_TRUSTED_ORIGINS.append(
+        f'https://{RENDER_EXTERNAL_HOSTNAME}'
+    )
 
 
 # ==========================================
@@ -37,6 +69,10 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+
+    'cloudinary_storage',
+    'cloudinary',
+
     'tienda',
 ]
 
@@ -47,6 +83,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -57,7 +94,7 @@ MIDDLEWARE = [
 
 
 # ==========================================
-# CONFIGURACIÓN DE RUTAS
+# CONFIGURACION DE RUTAS
 # ==========================================
 
 ROOT_URLCONF = 'abarrotes.urls'
@@ -90,19 +127,32 @@ WSGI_APPLICATION = 'abarrotes.wsgi.application'
 
 
 # ==========================================
-# BASE DE DATOS SQLITE
+# BASE DE DATOS
+# POSTGRESQL EN RENDER
+# SQLITE EN DESARROLLO LOCAL
 # ==========================================
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+if EN_RENDER:
+
+    DATABASES = {
+        'default': dj_database_url.parse(
+            os.environ['DATABASE_URL'],
+            conn_max_age=600,
+        )
     }
-}
+
+else:
+
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 # ==========================================
-# VALIDACIÓN DE CONTRASEÑAS
+# VALIDACION DE CONTRASENAS
 # ==========================================
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -135,18 +185,23 @@ USE_TZ = True
 
 
 # ==========================================
-# ARCHIVOS ESTÁTICOS
-# CSS, JAVASCRIPT E IMÁGENES DEL DISEÑO
+# ARCHIVOS ESTATICOS
+# CSS Y JAVASCRIPT
 # ==========================================
 
 STATIC_URL = '/static/'
 
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
+STATICFILES_DIRS = []
+
+if (BASE_DIR / 'static').exists():
+    STATICFILES_DIRS.append(BASE_DIR / 'static')
+
 
 # ==========================================
 # ARCHIVOS MULTIMEDIA
-# FOTOGRAFÍAS DE PRODUCTOS
+# FOTOGRAFIAS DE PRODUCTOS
 # ==========================================
 
 MEDIA_URL = '/media/'
@@ -155,18 +210,71 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 
 # ==========================================
-# CONFIGURACIÓN DE CORREO ELECTRÓNICO
+# CONFIGURACION DE CLOUDINARY
 # ==========================================
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+if EN_RENDER:
+
+    CLOUDINARY_STORAGE = {
+        'CLOUD_NAME': os.environ[
+            'CLOUDINARY_CLOUD_NAME'
+        ].strip(),
+
+        'API_KEY': os.environ[
+            'CLOUDINARY_API_KEY'
+        ].strip(),
+
+        'API_SECRET': os.environ[
+            'CLOUDINARY_API_SECRET'
+        ].strip(),
+    }
+
+    cloudinary.config(
+        cloud_name=CLOUDINARY_STORAGE['CLOUD_NAME'],
+        api_key=CLOUDINARY_STORAGE['API_KEY'],
+        api_secret=CLOUDINARY_STORAGE['API_SECRET'],
+        secure=True,
+    )
 
 
 # ==========================================
-# AUTENTICACIÓN DE USUARIOS
+# CONFIGURACION DE ALMACENAMIENTO
+# ==========================================
+
+if EN_RENDER:
+
+    STORAGES = {
+        'default': {
+            'BACKEND': 'cloudinary_storage.storage.MediaCloudinaryStorage',
+        },
+
+        'staticfiles': {
+            'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+        },
+    }
+
+else:
+
+    STORAGES = {
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
+
+
+# ==========================================
+# CONFIGURACION DE CORREO ELECTRONICO
+# ==========================================
+
+EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+
+# ==========================================
+# AUTENTICACION DE USUARIOS
 # ==========================================
 
 LOGIN_URL = '/login/'
@@ -174,3 +282,74 @@ LOGIN_URL = '/login/'
 LOGIN_REDIRECT_URL = '/'
 
 LOGOUT_REDIRECT_URL = '/login/'
+
+
+# ==========================================
+# SEGURIDAD EN PRODUCCION
+# ==========================================
+
+if EN_RENDER:
+
+    SECURE_PROXY_SSL_HEADER = (
+        'HTTP_X_FORWARDED_PROTO',
+        'https'
+    )
+
+    SECURE_SSL_REDIRECT = True
+
+    SESSION_COOKIE_SECURE = True
+
+    CSRF_COOKIE_SECURE = True
+
+
+# ==========================================
+# REGISTRO DE ERRORES EN RENDER
+# ==========================================
+
+LOGGING = {
+    'version': 1,
+
+    'disable_existing_loggers': False,
+
+    'formatters': {
+        'verbose': {
+            'format': '{levelname} {asctime} {name} {message}',
+            'style': '{',
+        },
+    },
+
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'verbose',
+            'level': 'INFO',
+        },
+    },
+
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+
+        'tienda': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}
+
+
+# ==========================================
+# CAMPO AUTOMATICO PREDETERMINADO
+# ==========================================
+
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
