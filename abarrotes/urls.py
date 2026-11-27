@@ -1,3 +1,4 @@
+
 from django.contrib import admin
 from django.urls import path
 from django.conf import settings
@@ -126,6 +127,17 @@ urlpatterns = [
         'resenas/eliminar/<int:resena_id>/',
         views.eliminar_resena,
         name='eliminar_resena'
+    ),
+
+
+    # ==========================================
+    # PEDIDOS Y CARRITO DE COMPRAS
+    # ==========================================
+
+    path(
+        'pedidos/finalizar/',
+        views.finalizar_pedido,
+        name='finalizar_pedido'
     ),
 
 ]
