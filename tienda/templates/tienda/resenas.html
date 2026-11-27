@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Reseñas - Abarrotes Padrón</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+
+<div class="container mt-5">
+    <h2>Reseñas de Abarrotes Padrón</h2>
+
+    <a href="{% url 'inicio' %}" class="btn btn-secondary mb-3">
+        Volver a la tienda
+    </a>
+
+    <form method="POST" action="{% url 'crear_resena' %}" class="card p-3 mb-4">
+        {% csrf_token %}
+
+        <h5>Escribe tu reseña</h5>
+
+        <select name="calificacion" class="form-select mb-3">
+            <option value="5">5 estrellas</option>
+            <option value="4">4 estrellas</option>
+            <option value="3">3 estrellas</option>
+            <option value="2">2 estrellas</option>
+            <option value="1">1 estrella</option>
+        </select>
+
+        <textarea name="comentario" class="form-control mb-3"
+                  placeholder="Escribe tu opinión" required></textarea>
+
+        <button class="btn btn-success">Publicar reseña</button>
+    </form>
+
+    {% for resena in resenas %}
+    <div class="card p-3 mb-3">
+        <h5>{{ resena.usuario.username }}</h5>
+        <p>Calificación: {{ resena.calificacion }}/5 ⭐</p>
+        <p>{{ resena.comentario }}</p>
+
+        {% if request.user == resena.usuario or request.user.is_staff %}
+        <div class="d-flex gap-2">
+            <a href="{% url 'editar_resena' resena.id %}"
+               class="btn btn-warning btn-sm">Editar</a>
+
+            <form method="POST" action="{% url 'eliminar_resena' resena.id %}">
+                {% csrf_token %}
+                <button class="btn btn-danger btn-sm"
+                        onclick="return confirm('¿Eliminar reseña?')">
+                    Eliminar
+                </button>
+            </form>
+        </div>
+        {% endif %}
+    </div>
+    {% empty %}
+    <p>Todavía no hay reseñas.</p>
+    {% endfor %}
+</div>
+
+</body>
+</html>
