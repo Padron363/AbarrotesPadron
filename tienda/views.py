@@ -4,6 +4,10 @@
 # VIEWS.PY COMPLETO
 # ==========================================
 
+import json
+
+from decimal import Decimal
+
 from django.shortcuts import (
     render,
     redirect,
@@ -22,11 +26,17 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.views.decorators.http import require_POST
+from django.http import JsonResponse
 from django import forms
 
-from .models import Producto, Resena
+from .models import (
+    Producto,
+    Resena,
+    Pedido,
+    DetallePedido
+)
 
 
 # ==========================================
@@ -456,10 +466,11 @@ def agregar_producto(request):
 
 @staff_member_required(login_url='login')
 @require_POST
+@transaction.atomic
 def editar_producto(request, producto_id):
 
     producto = get_object_or_404(
-        Producto,
+        Producto.objects.select_for_update(),
         id=producto_id
     )
 
@@ -528,10 +539,11 @@ def editar_producto(request, producto_id):
 
 @staff_member_required(login_url='login')
 @require_POST
+@transaction.atomic
 def eliminar_producto(request, producto_id):
 
     producto = get_object_or_404(
-        Producto,
+        Producto.objects.select_for_update(),
         id=producto_id
     )
 
@@ -714,3 +726,316 @@ def eliminar_resena(request, resena_id):
     )
 
     return redirect('resenas')
+
+
+# ==========================================
+# 16. FINALIZAR PEDIDO
+# ==========================================
+
+@require_POST
+def finalizar_pedido(request):
+
+    # COMPROBAR QUE EL USUARIO INICIÓ SESIÓN
+
+    if not request.user.is_authenticated:
+
+        return JsonResponse({
+
+            'ok': False,
+
+            'mensaje': (
+                'Debes iniciar sesión para finalizar tu pedido.'
+            )
+
+        }, status=401)
+
+    try:
+
+        # RECIBIR LOS PRODUCTOS DEL CARRITO
+
+        datos = json.loads(request.body)
+
+        if not isinstance(datos, dict):
+
+            raise ValueError(
+                'La solicitud no es válida.'
+            )
+
+        productos = datos.get('productos', [])
+
+        if not isinstance(productos, list) or not productos:
+
+            raise ValueError(
+                'Tu carrito está vacío.'
+            )
+
+        if len(productos) > 200:
+
+            raise ValueError(
+                'Demasiados productos en el pedido.'
+            )
+
+        cantidades = {}
+
+        # VALIDAR LOS PRODUCTOS RECIBIDOS
+
+        for item in productos:
+
+            if not isinstance(item, dict):
+
+                raise ValueError(
+                    'Producto inválido.'
+                )
+
+            producto_id = item.get('id')
+
+            cantidad = item.get('cantidad')
+
+            if (
+                isinstance(producto_id, str)
+                and producto_id.isdigit()
+            ):
+
+                producto_id = int(producto_id)
+
+            if (
+                type(producto_id) is not int
+                or producto_id <= 0
+                or producto_id > 9223372036854775807
+            ):
+
+                raise ValueError(
+                    'Identificador de producto inválido.'
+                )
+
+            if (
+                type(cantidad) is not int
+                or cantidad <= 0
+                or cantidad > 2147483647
+            ):
+
+                raise ValueError(
+                    'Cantidad de producto inválida.'
+                )
+
+            cantidades[producto_id] = (
+                cantidades.get(producto_id, 0)
+                + cantidad
+            )
+
+            if cantidades[producto_id] > 2147483647:
+
+                raise ValueError(
+                    'La cantidad solicitada supera el límite permitido.'
+                )
+
+        # ==========================================
+        # TRANSACCIÓN SEGURA
+        # ==========================================
+
+        with transaction.atomic():
+
+            productos_db = {
+
+                producto.id: producto
+
+                for producto in Producto.objects.select_for_update()
+                .filter(id__in=cantidades.keys())
+                .order_by('id')
+
+            }
+
+            subtotal = Decimal('0.00')
+
+            descuento_total = Decimal('0.00')
+
+            total = Decimal('0.00')
+
+            detalles = []
+
+            # ==========================================
+            # VALIDAR EXISTENCIAS Y PRECIOS
+            # ==========================================
+
+            for producto_id, cantidad in cantidades.items():
+
+                producto = productos_db.get(producto_id)
+
+                if producto is None:
+
+                    raise ValueError(
+                        'Uno de los productos ya no está disponible.'
+                    )
+
+                if cantidad > producto.stock:
+
+                    raise ValueError(
+                        f'Existencias insuficientes de {producto.nombre}. '
+                        f'Disponibles: {producto.stock}.'
+                    )
+
+                precio_original = producto.precio
+
+                precio_unitario = producto.precio_final
+
+                subtotal_original = (
+                    precio_original * cantidad
+                )
+
+                subtotal_producto = (
+                    precio_unitario * cantidad
+                )
+
+                ahorro = (
+                    subtotal_original - subtotal_producto
+                )
+
+                subtotal += subtotal_original
+
+                descuento_total += ahorro
+
+                total += subtotal_producto
+
+                detalles.append({
+
+                    'producto': producto,
+
+                    'nombre_producto': producto.nombre,
+
+                    'cantidad': cantidad,
+
+                    'precio_original': precio_original,
+
+                    'precio_unitario': precio_unitario,
+
+                    'descuento': (
+                        producto.descuento
+                        if producto.tiene_descuento
+                        else 0
+                    ),
+
+                    'subtotal': subtotal_producto
+
+                })
+
+            # VALIDAR EL IMPORTE MÁXIMO
+
+            limite = Decimal('9999999999999999.99')
+
+            if subtotal > limite or total > limite:
+
+                raise ValueError(
+                    'El importe del pedido supera el límite permitido.'
+                )
+
+            # ==========================================
+            # CREAR PEDIDO
+            # ==========================================
+
+            pedido = Pedido.objects.create(
+
+                usuario=request.user,
+
+                nombre_cliente=request.user.username,
+
+                subtotal=subtotal,
+
+                descuento=descuento_total,
+
+                total=total
+
+            )
+
+            # ==========================================
+            # GUARDAR DETALLES DEL PEDIDO
+            # ==========================================
+
+            for detalle in detalles:
+
+                producto = detalle['producto']
+
+                DetallePedido.objects.create(
+
+                    pedido=pedido,
+
+                    **detalle
+
+                )
+
+                # DESCONTAR EXISTENCIAS
+
+                producto.stock -= detalle['cantidad']
+
+                producto.save(
+                    update_fields=['stock']
+                )
+
+        # ==========================================
+        # CONFIRMAR PEDIDO REGISTRADO
+        # ==========================================
+
+        return JsonResponse({
+
+            'ok': True,
+
+            'mensaje': (
+                'Tu pedido se registró correctamente.'
+            ),
+
+            'pedido_id': pedido.id,
+
+            'subtotal': str(subtotal),
+
+            'descuento': str(descuento_total),
+
+            'total': str(total),
+
+            'cantidad': sum(cantidades.values())
+
+        })
+
+    # ==========================================
+    # CONTROL DE ERRORES
+    # ==========================================
+
+    except (json.JSONDecodeError, UnicodeDecodeError):
+
+        return JsonResponse({
+
+            'ok': False,
+
+            'mensaje': 'No se pudieron leer los datos del pedido.'
+
+        }, status=400)
+
+    except ValueError as error:
+
+        return JsonResponse({
+
+            'ok': False,
+
+            'mensaje': str(error)
+
+        }, status=400)
+
+    except (TypeError, OverflowError):
+
+        return JsonResponse({
+
+            'ok': False,
+
+            'mensaje': 'Los datos del pedido no son válidos.'
+
+        }, status=400)
+
+    except IntegrityError:
+
+        return JsonResponse({
+
+            'ok': False,
+
+            'mensaje': (
+                'No se pudo guardar el pedido. Intenta nuevamente.'
+            )
+
+        }, status=409)
